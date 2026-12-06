@@ -99,6 +99,12 @@ and the confirmation screen carry:
 
 ## Fleet and RLN: devnet, and the passenger reality
 
+> **Testnet v0.4 (delivery_module 0.4.0, 2026-12-06, #23/#24).** The app and the Desk now run on the
+> plain `logos.test` preset, which carries the redeployed v0.4 fleet, with RLN **on**. `rln_module`
+> gets each node a membership from the network's allocator by itself (no wallet; it took about five
+> minutes on 2026-12-06), and until then a send fails (`messageError NotPropagated`). A listener needs
+> no membership. delivery 0.3.x keeps the older spelled-out config. The devnet notes below are history.
+
 **Target: the devnet fleet (preset `logos.dev`) to avoid RLN.** Verified: on that preset a node reports
 `rlnState: Disabled`, and a node with no RLN membership sends a message that propagates and is
 network-validated. No tokens, no mining. Testnet (`logos.test`) enables RLN, which needs a funded
@@ -228,6 +234,12 @@ calm banner ("saved, will send when messaging allows"), and a background watcher
 - **Live path.** Subscribe to the feedback topics, receive `messageReceived` (`source: live`), decrypt
   with the Desk private key, append to a local store, dedup by `messageHash`, and post the decrypted
   response to the team's private Discord channel (webhook). Dedup prevents re-posting on backfill.
+- **delivery_module 0.4 (#23).** Node config: `{"mode":"Core","relay":true,"preset":"logos.test"}`.
+  `messageReceived` is `(messageHash, contentTopic, payload: bytes, source, timestamp)`; the payload
+  arrives as `{"_bytes": base64}` (logosctl), a list of numbers or base64 text, and `payload_text()`
+  handles all three. `subscribe` is refused until the node has started, so the Desk retries it.
+  Backfill asks the preset's store nodes (`store_peers`) in turn and pages through the answer.
+  `tools/seal_test.py` prints a sealed test payload the way the app sends it, for a CLI sender.
 - **Backfill path (verified).** `storeQuery` pulls history for anything missed while offline. Required
   query keys: `requestId`, `includeData`, `paginationForward`; plus optional `contentTopics`,
   `timeStart`/`timeEnd`. Note: not every peer serves Store, so query a vetted store peer or run our own
