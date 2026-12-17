@@ -12,8 +12,7 @@
 // made), seals each response to the Feedback Desk (libsodium crypto_box_seal, anonymous sender),
 // sends it over Logos Messaging and counts it sent only when delivery confirms it. Refused or
 // failed sends wait in a queue kept in this module's data folder and are retried. It reads the
-// Messaging RLN membership and, on the user's ask, requests one from the Feedback Desk's own
-// allocator. It is also both halves of the Desk allocator's auth vector "feedback-pow".
+// Messaging RLN membership (read-only: getting one is rln_module's job, not this module's).
 //
 // The JSON shapes are part of the contract (feedback_ui's backend reads them); see status().
 class FeedbackCoreImpl : public LogosModuleContext
@@ -25,9 +24,8 @@ public:
     /// The app's state as JSON: {connection: connected|disconnected|unknown, node_ready: bool
     /// (connected at least once), network: ok|checking|wrongNetwork|unreachable, after_restart:
     /// bool (blocked again after the advised restart), can_send: bool (network is ok),
-    /// rln: active|notActive|unknown|off, desk: {offered: bool, state: ""|asking|pending|active|failed,
-    /// reason}, queued, sending, unconfirmed: counts, refusal?: {kind: rln|rate|notConnected|other,
-    /// detail}, outbox: {<id>: queued|sending|sent|unconfirmed} for this session's responses}.
+    /// rln: active|notActive|unknown|off, queued, sending, unconfirmed: counts, refusal?: {kind:
+    /// rln|rate|notConnected|other, detail}, outbox: {<id>: queued|sending|sent|unconfirmed} for this session's responses}.
     /// Only "sent" means delivery confirmed it.
     std::string status();
 
@@ -37,23 +35,6 @@ public:
     /// state: sending|queued} or {ok: false, error: not_json|not_object|unknown_field:<k>|bad_kind|
     /// bad_type:<k>|too_long:<k>|unknown_topic|empty|bad_rating|too_many_answers|too_large|seal_failed}.
     std::string submit(const std::string& form_json);
-
-    /// Ask the Feedback Desk's allocator for this node's Messaging membership. Only feedback_ui's
-    /// backend (the module feedback_ui_backend) may ask: any other caller gets {ok: false, error:
-    /// caller_not_allowed, caller}, and a caller the host can't name gets caller_unknown. Then only
-    /// when status() says desk.offered. Answers {ok: true, state: asking} or {ok: false, error:
-    /// caller_not_allowed|caller_unknown|not_offered|no_registry}; the outcome follows in status().desk.
-    std::string ask_desk_for_membership();
-
-    /// auth_vector producer for "feedback-pow", called by membership_allocation_client_module
-    /// through rln_module.register_membership's auth_provider. request_json: {auth_type, domain,
-    /// action_hex, args?: {bits?, audience?}} -> {payload_hex} or {error}.
-    std::string produce_auth(const std::string& request_json);
-
-    /// auth_vector verifier for "feedback-pow", the Desk allocator's authVerifiers entry.
-    /// request_json: {auth_type, payload_hex, domain, action_hex, config: {bits, audience?,
-    /// perHour?, total?}, peer_id?} -> {ok: true, nullifier, identity, scheme} | {ok: false, reason} | {error}.
-    std::string verify_auth(const std::string& request_json);
 
 logos_events:
     /// The status() snapshot changed.

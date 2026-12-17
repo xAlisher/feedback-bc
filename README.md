@@ -268,10 +268,10 @@ Run against a live Logos devnet node (delivery_module 0.3.0), 2026-11-04:
   primitive.
 - `app-module/`: **feedback_core**, the core module behind the Feedback app (`xAlisher/feedback-app`
   is its view). A universal module (logos-module-builder): `src/feedback_core_impl.h` is the API
-  (`status()`, `submit(form_json)`, `ask_desk_for_membership()`, events `status_changed`, `sent`,
-  `failed`; plus `produce_auth` / `verify_auth`, the Desk allocator's `feedback-pow` auth vector).
+  (`status()`, `submit(form_json)`, events `status_changed`, `sent`, `failed`). The Desk
+  allocator's `feedback-pow` auth vector stays in feedback_core 0.2.0 (branch `feedback-allocator`).
   `src/FeedbackLogic.*` holds the pure rules (node config, ENR cluster, RLN reads, form checks),
-  `src/FeedbackEngine.*` the state machine (node, queue, confirmation, the ask to the Desk) behind
+  `src/FeedbackEngine.*` the state machine (node, queue, confirmation, the RLN read) behind
   a ports interface, so `tests/run.sh` tests both without a Basecamp. Build: `nix build .#lgx-portable`.
 - `feedback_desk/desk.py` — the Desk service: drives delivery via logosctl, receives on the topics,
   decrypts, enforces limits, stores with dedup, backfills via `storeQuery`, bridges to a Discord

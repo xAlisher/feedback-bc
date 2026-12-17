@@ -72,43 +72,6 @@ QString statusBeforeQuery(const QJsonObject& rlnState, bool nodeCreated);
 // active | notActive | unknown, from a get_membership_state answer (JSON text).
 QString statusFromMembership(const QString& answer);
 
-// ---- the Feedback Desk's allocator (a membership the Desk pays for) ----
-struct Allocator {
-    QString peerId;
-    QString multiaddr;
-    QString authType;
-    QString authProvider;
-    int bits = 0;
-    QString rateLimit;
-};
-// Pinned here, never taken from a caller (G1).
-const Allocator& deskAllocator();
-// Offer to ask only on a readable answer with no live membership and nothing in flight.
-bool canAsk(const QString& membershipAnswer);
-// rln_module.register_membership's options_json (RegistryOptions, strings only).
-QString registerOptions(const Allocator& a = deskAllocator());
-
-// Who called an API method, as the host reported it for that call (logos::currentCaller():
-// token-bound, see logos-protocol logos_caller_scope.h). kind: unknown | host | module | derived |
-// operator; name only for module and operator.
-struct Caller {
-    QString kind;
-    QString name;
-};
-// The one caller that may ask the Feedback Desk: feedback_ui's backend module. feedback_ui's view
-// calls no module; its backend runs as the core module "<app>_backend" and calls on its behalf.
-constexpr const char* kDeskAskCaller = "feedback_ui_backend";
-// "" when `c` may ask the Desk. Otherwise caller_unknown (the host could not name the caller:
-// fail closed) or caller_not_allowed (any other module, the host, an operator).
-QString deskAskRefusal(const Caller& c);
-// "module:<name>", "host", "unknown", ...: for the refusal answer and the log.
-QString describe(const Caller& c);
-struct Outcome {
-    QString state;  // active | pending | failed | unknown
-    QString reason;  // the allocator's or the module's own words, "" when none
-};
-Outcome outcome(const QString& answer);
-
 // ---- the form ----
 // What the view sends: {kind:"quick", title?, topic?, message?, public_share?, build?} or
 // {kind:"questionnaire", answers:{q1:1..5, q2?, q3?, q4?}, public_share?, build?}.

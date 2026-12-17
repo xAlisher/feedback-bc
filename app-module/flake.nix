@@ -1,5 +1,5 @@
 {
-  description = "feedback_core: the Basecamp Feedback app's core module (node, seal, send, RLN, the Desk allocator's feedback-pow auth vector)";
+  description = "feedback_core: the Basecamp Feedback app's core module (node, seal, send, confirm, queue, RLN read)";
 
   nixConfig = {
     extra-substituters = [ "https://cache.nix.logos.co/public" ];

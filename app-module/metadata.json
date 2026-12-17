@@ -5,7 +5,7 @@
   "interface": "universal",
   "author": "xAlisher",
   "category": "messaging",
-  "description": "The Feedback app's core: brings up or adopts the Logos Messaging node, seals each response to the Feedback Desk, sends it and confirms it, reads the RLN membership and asks the Desk's allocator for one; the feedback-pow auth vector of that allocator",
+  "description": "The Feedback app's core: brings up or adopts the Logos Messaging node, seals each response to the Feedback Desk, sends it, confirms it and queues it until it goes, and reads the RLN membership",
   "main": "feedback_core_plugin",
   "codegen": { "consumer_api_style": "qt" },
   "dependencies": [

@@ -13,10 +13,6 @@
 
 using namespace fbengine;
 
-// The caller feedback_core sees when feedback_ui's backend calls it, and others.
-static fblogic::Caller app() { return {"module", "feedback_ui_backend"}; }
-static fblogic::Caller module(const char* name) { return {"module", name}; }
-
 static QString fixture(const char* name)
 {
     QFile f(QStringLiteral(FIXTURES "/") + QLatin1String(name));
@@ -73,10 +69,6 @@ public:
     void membershipState(const QString& reg, const QString& id, Reply r) override
     {
         calls.append({"get_membership_state", {reg, id}, {}, r});
-    }
-    void registerMembership(const QString& reg, const QString& id, const QString& o, Reply r) override
-    {
-        calls.append({"register_membership", {reg, id, o}, {}, r});
     }
     QByteArray seal(const QByteArray& plaintext, QString* error) override
     {
@@ -444,7 +436,7 @@ TEST("a persisted queue that is not ours or not readable is ignored, never sent"
     CHECK_EQ(h.st().value("queued").toInt(), 0);
 }
 
-// ---- RLN and the Feedback Desk ----
+// ---- RLN (read-only) ----
 
 static void rlnRead(Harness& h, const QString& answer)
 {
@@ -452,7 +444,7 @@ static void rlnRead(Harness& h, const QString& answer)
     h.ports.answer("get_membership_state", ok(answer));
 }
 
-TEST("RLN active: read from the node's own registry, nothing offered")
+TEST("RLN active: read from the node's own registry")
 {
     Harness h;
     h.connected();
@@ -463,7 +455,6 @@ TEST("RLN active: read from the node's own registry, nothing offered")
     CHECK_EQ(c->args.value(0), "logos:testnet:e72240617cdefc92c4f7ec302bbc0127e74ea426ec5680fcea4ba3058071c834");
     h.ports.answer("get_membership_state", ok(fixture("miner-messaging-active.json")));
     CHECK_EQ(h.st().value("rln").toString(), "active");
-    CHECK(!h.st().value("desk").toObject().value("offered").toBool());
 }
 
 TEST("RLN unreadable: unknown, never shown as missing (G8)")
@@ -473,7 +464,6 @@ TEST("RLN unreadable: unknown, never shown as missing (G8)")
     h.engine.pollRln();
     h.ports.answer("get_membership_state", err("timeout"));
     CHECK_EQ(h.st().value("rln").toString(), "unknown");
-    CHECK(!h.st().value("desk").toObject().value("offered").toBool());
     rlnRead(h, R"({"error":{"class":"not_ready","kind":"locked"}})");
     CHECK_EQ(h.st().value("rln").toString(), "unknown");
 }
@@ -486,138 +476,21 @@ TEST("RLN never read before the node is connected")
     CHECK_EQ(h.ports.count("get_membership_state"), 0);
 }
 
-TEST("refused: RLN missing, the Desk is offered; asking sends the pinned allocator request")
+TEST("refused: RLN missing is reported, the response waits, and nothing asks for a membership")
 {
     Harness h;
     h.connected();
-    rlnRead(h, fixture("sneg-alloc-refused-bad-pow.json"));
+    rlnRead(h, fixture("sneg-alloc-refused-bad-pow.json"));  // a real failed membership
     CHECK_EQ(h.st().value("rln").toString(), "notActive");
-    CHECK(h.st().value("desk").toObject().value("offered").toBool());
-    const QJsonObject r = h.engine.askDesk(app());
-    CHECK(r.value("ok").toBool());
-    CHECK_EQ(h.st().value("desk").toObject().value("state").toString(), "asking");
-    CHECK(!h.st().value("desk").toObject().value("offered").toBool());  // not twice
-    const FakePorts::Call* c = h.ports.last("register_membership");
-    CHECK(c != nullptr);
-    if (!c) return;
-    CHECK(c->args.value(2).contains("\"allocator_peer_id\""));
-    CHECK(c->args.value(2).contains("16Uiu2HAm8joneAQcg39oXopPvNpNPDdYdcWTu3YUdmqHKWBMa8xi"));
-    CHECK(c->args.value(2).contains("feedback-pow"));
-    // a second ask while one is in flight is refused
-    CHECK(!h.engine.askDesk(app()).value("ok").toBool());
-    CHECK_EQ(h.ports.count("register_membership"), 1);
-}
-
-TEST("refused: the allocator refuses; its own words are shown, and the Desk can be asked again")
-{
-    Harness h;
-    h.connected();
-    rlnRead(h, R"({"registry_id":"r","state":"unknown"})");
-    h.engine.askDesk(app());
-    h.ports.answer("register_membership", ok(R"({"state":"pending"})"));
-    CHECK_EQ(h.st().value("desk").toObject().value("state").toString(), "pending");
-    // the next read reports the allocator's refusal
-    rlnRead(h, fixture("sneg-alloc-refused-bad-pow.json"));
-    const QJsonObject d = h.st().value("desk").toObject();
-    CHECK_EQ(d.value("state").toString(), "failed");
-    CHECK_EQ(d.value("reason").toString(), "proof of work below this allocator's price: 0 of 20 bits");
-    CHECK(d.value("offered").toBool());
-}
-
-TEST("refused: register_membership itself fails; the call's error is the reason")
-{
-    Harness h;
-    h.connected();
-    rlnRead(h, R"({"registry_id":"r","state":"failed"})");
-    h.engine.askDesk(app());
-    h.ports.answer("register_membership", err("timeout"));
-    CHECK_EQ(h.st().value("desk").toObject().value("state").toString(), "failed");
-    CHECK_EQ(h.st().value("desk").toObject().value("reason").toString(), "timeout");
-}
-
-TEST("the Desk's grant: active once the membership reads active")
-{
-    Harness h;
-    h.connected();
-    rlnRead(h, R"({"registry_id":"r","state":"failed"})");
-    h.engine.askDesk(app());
-    h.ports.answer("register_membership", ok(R"({"state":"pending"})"));
-    rlnRead(h, fixture("miner-messaging-active.json"));
-    CHECK_EQ(h.st().value("desk").toObject().value("state").toString(), "active");
-    CHECK_EQ(h.st().value("rln").toString(), "active");
-}
-
-TEST("refused: asking the Desk with a live or unknown membership is not offered")
-{
-    Harness h;
-    h.connected();
-    CHECK_EQ(h.engine.askDesk(app()).value("error").toString(), "not_offered");  // never read
-    rlnRead(h, fixture("miner-messaging-active.json"));
-    CHECK_EQ(h.engine.askDesk(app()).value("error").toString(), "not_offered");
-    CHECK_EQ(h.ports.count("register_membership"), 0);
-}
-
-// ---- who may ask the Desk (G1, G2) ----
-
-// An offered Desk, so any refusal below is the caller check and nothing else.
-static void offered(Harness& h)
-{
-    h.connected();
-    rlnRead(h, fixture("sneg-alloc-refused-bad-pow.json"));
-}
-
-TEST("refused: another module asks the Desk; nothing is requested, the offer stays")
-{
-    Harness h;
-    offered(h);
-    CHECK(h.st().value("desk").toObject().value("offered").toBool());
-    for (const char* other : {"rln_ui_backend", "chat_module", "feedback_ui", "feedback_core", "feedback_ui_backend2"}) {
-        const QJsonObject r = h.engine.askDesk(module(other));
-        CHECK(!r.value("ok").toBool());
-        CHECK_EQ(r.value("error").toString(), "caller_not_allowed");
-        CHECK_EQ(r.value("caller").toString(), QStringLiteral("module:") + other);
-    }
-    CHECK_EQ(h.ports.count("register_membership"), 0);
-    CHECK_EQ(h.st().value("desk").toObject().value("state").toString(), "");
-    CHECK(h.st().value("desk").toObject().value("offered").toBool());
-    // feedback_ui's backend still can
-    CHECK(h.engine.askDesk(app()).value("ok").toBool());
-    CHECK_EQ(h.ports.count("register_membership"), 1);
-}
-
-TEST("refused: a caller the host could not name fails closed (G2)")
-{
-    Harness h;
-    offered(h);
-    for (const fblogic::Caller& c : {fblogic::Caller{"unknown", ""}, fblogic::Caller{"", ""},
-                                     fblogic::Caller{"module", ""}, fblogic::Caller{"sideways", "feedback_ui_backend"}}) {
-        const QJsonObject r = h.engine.askDesk(c);
-        CHECK(!r.value("ok").toBool());
-        CHECK_EQ(r.value("error").toString(), "caller_unknown");
-    }
-    CHECK_EQ(h.ports.count("register_membership"), 0);
-}
-
-TEST("refused: the host, an operator or a derived identity is not feedback_ui")
-{
-    Harness h;
-    offered(h);
-    CHECK_EQ(h.engine.askDesk({"host", ""}).value("error").toString(), "caller_not_allowed");
-    CHECK_EQ(h.engine.askDesk({"host", ""}).value("caller").toString(), "host");
-    // the right name under another arm is still not the module
-    CHECK_EQ(h.engine.askDesk({"operator", "feedback_ui_backend"}).value("error").toString(), "caller_not_allowed");
-    CHECK_EQ(h.engine.askDesk({"derived", ""}).value("error").toString(), "caller_not_allowed");
-    CHECK_EQ(h.ports.count("register_membership"), 0);
-}
-
-TEST("refused: the caller is checked before anything else, even when nothing is offered")
-{
-    Harness h;
-    h.connected();
-    rlnRead(h, fixture("miner-messaging-active.json"));  // nothing to offer
-    CHECK_EQ(h.engine.askDesk(module("chat_module")).value("error").toString(), "caller_not_allowed");
-    CHECK_EQ(h.engine.askDesk({"unknown", ""}).value("error").toString(), "caller_unknown");
-    CHECK_EQ(h.engine.askDesk(app()).value("error").toString(), "not_offered");
+    CHECK(!h.st().contains("desk"));
+    // delivery refuses the send for want of a membership: queued with that reason, retried later
+    h.engine.submit(R"({"kind":"quick","title":"t","message":"m","topic":"home"})");
+    h.ports.answer("send", err("NotPropagated: RLN proof not available"));
+    CHECK_EQ(h.st().value("queued").toInt(), 1);
+    CHECK_EQ(h.st().value("refusal").toObject().value("kind").toString(), "rln");
+    QStringList methods;
+    for (const auto& c : h.ports.calls) methods << c.method;
+    CHECK_EQ(methods.filter("membership").join(","), "get_membership_state");  // read only
 }
 
 // ---- events ----

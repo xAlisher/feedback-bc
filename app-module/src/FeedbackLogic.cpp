@@ -242,74 +242,6 @@ QString statusFromMembership(const QString& answer)
     return notActive.contains(state) ? QString::fromLatin1(kNotActive) : QString::fromLatin1(kUnknown);
 }
 
-// ---- the Desk's allocator ----
-
-const Allocator& deskAllocator()
-{
-    // The Feedback Desk host runs membership_allocation_module with the "feedback-pow" verifier
-    // (verify_auth below). Public route: the router forwards TCP 9101 to the Desk host.
-    static const Allocator a{QStringLiteral("16Uiu2HAm8joneAQcg39oXopPvNpNPDdYdcWTu3YUdmqHKWBMa8xi"),
-                             QStringLiteral("/dns4/sneg-logos.duckdns.org/tcp/9101"),
-                             QStringLiteral("feedback-pow"),
-                             QStringLiteral("feedback_core"),
-                             20,  // the Desk's price; asking with fewer bits is refused there
-                             QStringLiteral("100")};  // the Desk pays for at most this rate
-    return a;
-}
-
-bool canAsk(const QString& answer)
-{
-    bool ok = false;
-    const QJsonObject o = parseObject(answer, &ok);
-    if (!ok || o.value(QLatin1String("error")).isObject()) return false;
-    const QString state = str(o, "state");
-    if (state == QLatin1String("failed") || state == QLatin1String("expired") || state == QLatin1String("erased"))
-        return true;
-    if (state != QLatin1String("unknown")) return false;
-    const QJsonObject p = o.value(QLatin1String("provisioning")).toObject();
-    static const QStringList busy{QStringLiteral("delegating"), QStringLiteral("waiting_for_wallet"),
-                                  QStringLiteral("registering")};
-    return !busy.contains(str(p, "step"));
-}
-
-QString registerOptions(const Allocator& a)
-{
-    const QJsonObject args{{QStringLiteral("bits"), a.bits}, {QStringLiteral("audience"), a.peerId}};
-    const QList<QPair<QString, QString>> pairs{
-        {QStringLiteral("delegated"), QStringLiteral("true")},
-        {QStringLiteral("discover"), QStringLiteral("false")},
-        {QStringLiteral("allocator_peer_id"), a.peerId},
-        {QStringLiteral("allocator_multiaddr"), a.multiaddr},
-        {QStringLiteral("rate_limit"), a.rateLimit},
-        {QStringLiteral("auth_type"), a.authType},
-        {QStringLiteral("auth_provider"), a.authProvider},
-        {QStringLiteral("auth_args"), QString::fromUtf8(QJsonDocument(args).toJson(QJsonDocument::Compact))}};
-    QJsonArray out;
-    for (const auto& p : pairs) out.append(QJsonObject{{QStringLiteral("key"), p.first}, {QStringLiteral("value"), p.second}});
-    return QString::fromUtf8(QJsonDocument(out).toJson(QJsonDocument::Compact));
-}
-
-Outcome outcome(const QString& answer)
-{
-    bool ok = false;
-    const QJsonObject o = parseObject(answer, &ok);
-    if (!ok) return {QStringLiteral("unknown"), {}};
-    if (o.value(QLatin1String("error")).isObject()) {
-        const QJsonObject e = o.value(QLatin1String("error")).toObject();
-        const QString m = str(e, "message");
-        return {QStringLiteral("failed"), m.isEmpty() ? str(e, "kind") : m};
-    }
-    const QString s = str(o, "state");
-    if (s == QLatin1String("active") || s == QLatin1String("grace_period")) return {QStringLiteral("active"), {}};
-    if (s == QLatin1String("pending")) return {QStringLiteral("pending"), {}};
-    if (s == QLatin1String("failed")) {
-        QString r = str(o, "failed_reason");
-        static const QRegularExpression prefix(QStringLiteral("^allocation_failed:\\s*"));
-        return {QStringLiteral("failed"), r.remove(prefix)};
-    }
-    return {QStringLiteral("unknown"), {}};
-}
-
 // ---- the form ----
 
 QJsonObject checkForm(const QString& formJson, QString* error)
@@ -376,22 +308,6 @@ QString referenceCode(quint32 r0, quint32 r1, quint32 r2, quint32 r3)
     QString s = QStringLiteral("FB-");
     for (const quint32 r : {r0, r1, r2, r3}) s += QLatin1Char(kRefAlphabet[r % 32]);
     return s;
-}
-
-QString deskAskRefusal(const Caller& c)
-{
-    const bool named = c.kind == QLatin1String("module") || c.kind == QLatin1String("operator");
-    const bool known = c.kind == QLatin1String("host") || c.kind == QLatin1String("derived") || named;
-    // Unknown, empty, an arm this build doesn't know, or a named arm with no name: nobody to check.
-    if (!known || (named && c.name.isEmpty())) return QStringLiteral("caller_unknown");
-    if (c.kind == QLatin1String("module") && c.name == QLatin1String(kDeskAskCaller)) return {};
-    return QStringLiteral("caller_not_allowed");
-}
-
-QString describe(const Caller& c)
-{
-    if (c.kind.isEmpty()) return QStringLiteral("unknown");
-    return c.name.isEmpty() ? c.kind : c.kind + QLatin1Char(':') + c.name;
 }
 
 }  // namespace fblogic

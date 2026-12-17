@@ -11,7 +11,7 @@
 //     delivery confirms it (messagePropagated / messageSent, or messageError "NotStored");
 //     refused or failed sends wait in a persisted queue and are retried; a send with no answer in
 //     60 s is reported unconfirmed and never resent (the Desk would get it twice);
-//   - the Messaging RLN membership (read-only), and asking the Feedback Desk's allocator for one.
+//   - the Messaging RLN membership, read-only.
 
 #include "FeedbackLogic.h"
 
@@ -46,8 +46,6 @@ public:
     virtual void send(const QString& topic, const QByteArray& payload, Reply reply) = 0;
     // rln_module (value: the answer's JSON text)
     virtual void membershipState(const QString& registryId, const QString& rlnIdentifier, Reply reply) = 0;
-    virtual void registerMembership(const QString& registryId, const QString& rlnIdentifier,
-                                    const QString& optionsJson, Reply reply) = 0;
     // crypto_box_seal to the Desk key; empty with *error set on failure
     virtual QByteArray seal(const QByteArray& plaintext, QString* error) = 0;
     // the module's own small state file (queue + restart advice), "" when there is none
@@ -79,8 +77,6 @@ public:
     // The API feedback_core offers (see feedback_core_impl.h for the shapes).
     QJsonObject status() const;
     QJsonObject submit(const QString& formJson);
-    // Refused unless `caller` is feedback_ui's backend (fblogic::deskAskRefusal), before anything else.
-    QJsonObject askDesk(const fblogic::Caller& caller);
 
     // delivery_module events (data[0] is the message hash in 0.4)
     void messageConfirmed(const QString& hash);
@@ -103,12 +99,10 @@ private:
     void readNodeFacts();
     void reclassify();
     void updateAdvice();
-    void noteGift(const fblogic::Outcome& o);
     void persist();
     void changed();
     QString itemIdForHash(const QString& hash) const;
     int countIn(State s) const;
-    bool deskOffered() const;
 
     Ports& m_ports;
     bool m_started = false;
@@ -129,9 +123,6 @@ private:
     QJsonObject m_rlnInfo;
     QString m_rln = QString::fromLatin1(fblogic::kUnknown);
     bool m_rlnChecking = false;
-    QString m_rlnAnswer;
-    QString m_giftState;  // "" | asking | pending | active | failed
-    QString m_giftReason;
     // responses
     QList<Item> m_items;  // this session's, oldest first; queued ones are also persisted
     QString m_lastRefusal;

@@ -1,8 +1,6 @@
 #include "feedback_core_impl.h"
 
 #include "FeedbackEngine.h"
-#include "FeedbackPow.h"
-#include "logos_caller.h"  // logos::currentCaller()
 #include "logos_sdk.h"  // generated: modules().delivery_module / rln_module (Qt-typed)
 
 #include <QByteArray>
@@ -13,7 +11,6 @@
 #include <QFile>
 #include <QJsonDocument>
 #include <QMetaObject>
-#include <QMutex>
 #include <QObject>
 #include <QRandomGenerator>
 #include <QSaveFile>
@@ -57,21 +54,6 @@ Answer fromText(const logos::AsyncResult<QString>& r)
     return {true, r.value, {}};
 }
 
-// The caller of the API call running on this thread, as the host resolved it from the token the
-// caller presented (logos::currentCaller(), logos-cpp-sdk logos_caller.h). Unknown outside a dispatch.
-fblogic::Caller callerOfThisDispatch()
-{
-    const logos::LogosCaller& c = logos::currentCaller();
-    switch (c.kind) {
-    case logos::CallerKind::Host: return {QStringLiteral("host"), {}};
-    case logos::CallerKind::Module: return {QStringLiteral("module"), QString::fromStdString(c.name)};
-    case logos::CallerKind::Derived: return {QStringLiteral("derived"), {}};
-    case logos::CallerKind::Operator: return {QStringLiteral("operator"), QString::fromStdString(c.name)};
-    case logos::CallerKind::Unknown: break;
-    }
-    return {QStringLiteral("unknown"), {}};
-}
-
 std::string toStd(const QJsonObject& o)
 {
     return QJsonDocument(o).toJson(QJsonDocument::Compact).toStdString();
@@ -90,8 +72,6 @@ struct FeedbackCoreImpl::Runtime : public fbengine::Ports {
     QTimer* queueTimer = new QTimer(&anchor);
     QString statePath;
     bool sodiumReady = false;
-    QMutex powMutex;
-    feedbackpow::Caps caps;  // verifier caps, in memory
 
     explicit Runtime(FeedbackCoreImpl* s)
         : self(s)
@@ -159,15 +139,6 @@ struct FeedbackCoreImpl::Runtime : public fbengine::Ports {
                                                        [r](logos::AsyncResult<QString> x) { r(fromText(x)); },
                                                        kRlnTimeout);
     }
-    void registerMembership(const QString& registryId, const QString& rlnIdentifier, const QString& optionsJson,
-                            Reply reply) override
-    {
-        auto r = onAnchor(reply);
-        m().rln_module.register_membershipAsyncResult(registryId, rlnIdentifier, optionsJson,
-                                                      [r](logos::AsyncResult<QString> x) { r(fromText(x)); },
-                                                      kRlnTimeout);
-    }
-
     QByteArray seal(const QByteArray& plaintext, QString* error) override
     {
         if (!sodiumReady) {
@@ -234,9 +205,9 @@ void FeedbackCoreImpl::onContextReady()
 
     rt->engine.onStatusChanged = [this](const QJsonObject& s) {
         static QString lastLine;
-        const QString line = QStringLiteral("network=%1 connection=%2 rln=%3 desk=%4 queued=%5 sending=%6 unconfirmed=%7")
+        const QString line = QStringLiteral("network=%1 connection=%2 rln=%3 queued=%4 sending=%5 unconfirmed=%6")
                                  .arg(s.value("network").toString(), s.value("connection").toString(),
-                                      s.value("rln").toString(), s.value("desk").toObject().value("state").toString())
+                                      s.value("rln").toString())
                                  .arg(s.value("queued").toInt())
                                  .arg(s.value("sending").toInt())
                                  .arg(s.value("unconfirmed").toInt());
@@ -292,37 +263,4 @@ std::string FeedbackCoreImpl::submit(const std::string& form_json)
     std::string out;
     m_rt->onThread([&] { out = toStd(m_rt->engine.submit(QString::fromStdString(form_json))); });
     return out;
-}
-
-std::string FeedbackCoreImpl::ask_desk_for_membership()
-{
-    // Who is calling, read here: it is only valid on the dispatching thread, during the dispatch.
-    const fblogic::Caller caller = callerOfThisDispatch();
-    std::string out;
-    m_rt->onThread([&] {
-        const QJsonObject r = m_rt->engine.askDesk(caller);
-        if (r.value("ok").toBool())
-            qInfo().noquote() << "[feedback_core] asking the Feedback Desk allocator for a messaging membership";
-        else
-            qInfo().noquote() << "[feedback_core] ask_desk_for_membership refused:" << r.value("error").toString()
-                              << "caller=" + fblogic::describe(caller);
-        out = toStd(r);
-    });
-    return out;
-}
-
-std::string FeedbackCoreImpl::produce_auth(const std::string& request_json)
-{
-    return toStd(feedbackpow::produce(QString::fromStdString(request_json)));
-}
-
-std::string FeedbackCoreImpl::verify_auth(const std::string& request_json)
-{
-    QMutexLocker lock(&m_rt->powMutex);
-    const QJsonObject v = feedbackpow::verify(QString::fromStdString(request_json), m_rt->caps);
-    qInfo().noquote() << "feedback_core verify_auth:"
-                      << (v.contains("error") ? QStringLiteral("error ") + v.value("error").toString()
-                          : v.value("ok").toBool() ? QStringLiteral("accept peer=") + v.value("identity").toString()
-                                                   : QStringLiteral("refuse ") + v.value("reason").toString());
-    return toStd(v);
 }

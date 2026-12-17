@@ -21,8 +21,6 @@ logos_module(
         src/FeedbackEngine.cpp
         src/FeedbackLogic.h
         src/FeedbackLogic.cpp
-        src/FeedbackPow.h
-        src/FeedbackPow.cpp
     INCLUDE_DIRS
         src
     LINK_LIBRARIES

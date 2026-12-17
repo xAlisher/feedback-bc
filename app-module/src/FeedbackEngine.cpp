@@ -135,7 +135,7 @@ void Engine::updateAdvice()
     }
 }
 
-// ---- RLN (read-only) and the Desk ----
+// ---- RLN (read-only) ----
 
 void Engine::pollRln()
 {
@@ -151,54 +151,10 @@ void Engine::pollRln()
     const Scope sc = scope(m_rlnInfo);
     m_ports.membershipState(sc.registryId, sc.rlnIdentifier, [this](const Answer& a) {
         m_rlnChecking = false;
-        if (!a.ok) {
-            m_rlnAnswer.clear();
-            m_rln = QString::fromLatin1(kUnknown);  // couldn't read: say nothing (G8)
-        } else {
-            m_rlnAnswer = a.value.toString();
-            if (m_giftState == QLatin1String("pending")) noteGift(outcome(m_rlnAnswer));
-            m_rln = statusFromMembership(m_rlnAnswer);
-        }
+        // couldn't read: unknown, say nothing (G8)
+        m_rln = a.ok ? statusFromMembership(a.value.toString()) : QString::fromLatin1(kUnknown);
         changed();
     });
-}
-
-bool Engine::deskOffered() const
-{
-    return m_rln == QLatin1String(kNotActive) && canAsk(m_rlnAnswer) && m_giftState != QLatin1String("asking")
-        && m_giftState != QLatin1String("pending");
-}
-
-QJsonObject Engine::askDesk(const Caller& caller)
-{
-    // Only feedback_ui may spend the Desk's allocator (G1), and a caller the host can't name is
-    // refused (G2). First, so a refusal says nothing about the membership.
-    const QString refusal = deskAskRefusal(caller);
-    if (!refusal.isEmpty())
-        return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), refusal},
-                {QStringLiteral("caller"), describe(caller)}};
-    if (!deskOffered()) return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("not_offered")}};
-    const Scope sc = scope(m_rlnInfo);
-    if (sc.registryId.isEmpty() || sc.rlnIdentifier.isEmpty())
-        return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("no_registry")}};
-    m_giftState = QStringLiteral("asking");
-    m_giftReason.clear();
-    // feedback_core does the proof of work when rln_module's allocation client asks it
-    // (produce_auth); the Desk checks it and pays on LEZ. "pending" at once, then the RLN reads
-    // report active or failed.
-    m_ports.registerMembership(sc.registryId, sc.rlnIdentifier, registerOptions(), [this](const Answer& a) {
-        noteGift(a.ok ? outcome(a.value.toString()) : Outcome{QStringLiteral("failed"), a.error});
-        changed();
-        pollRln();
-    });
-    changed();
-    return {{QStringLiteral("ok"), true}, {QStringLiteral("state"), m_giftState}};
-}
-
-void Engine::noteGift(const Outcome& o)
-{
-    m_giftState = o.state == QLatin1String("unknown") ? QStringLiteral("pending") : o.state;
-    m_giftReason = o.reason;
 }
 
 // ---- responses ----
@@ -384,9 +340,6 @@ QJsonObject Engine::status() const
         {QStringLiteral("after_restart"), m_afterRestart},
         {QStringLiteral("can_send"), canSend(m_network)},
         {QStringLiteral("rln"), m_rln},
-        {QStringLiteral("desk"), QJsonObject{{QStringLiteral("offered"), deskOffered()},
-                                             {QStringLiteral("state"), m_giftState},
-                                             {QStringLiteral("reason"), m_giftReason}}},
         {QStringLiteral("queued"), countIn(State::Queued)},
         {QStringLiteral("sending"), countIn(State::Submitting) + countIn(State::InFlight)},
         {QStringLiteral("unconfirmed"), countIn(State::Unconfirmed)},

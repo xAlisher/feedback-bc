@@ -1,9 +1,8 @@
 module rln_module {
   version "0.20.0"
-  description "RLN Membership Management Module, the two methods feedback_core calls. Copied from the rln_module contract (rust-lib/rln_module.lidl, 0.20.x); keep in step with it."
+  description "RLN Membership Management Module, the one method feedback_core calls. Copied from the rln_module contract (rust-lib/rln_module.lidl, 0.20.x); keep in step with it."
   category "blockchain"
   depends []
 
-  method register_membership(registry_id: tstr, rln_identifier_hex: tstr, options_json: tstr) -> tstr description "Delegated registration through a named allocator; answers the Membership view, state pending on a fresh submit."
   method get_membership_state(registry_id: tstr, rln_identifier_hex: tstr) -> tstr description "{registry_id, state: active|pending|failed|grace_period|expired|erased|unknown, leaf_index?, rate_limit?, failed_reason?, provisioning?} or {error: {class, kind}}"
 }
