@@ -64,3 +64,18 @@ QString FeedbackCore::seal(const QString& payloadJson)
     r["ciphertext_b64"] = QString::fromLatin1(c.toBase64());  // wire payload = base64(ciphertext)
     return toJson(r);
 }
+
+QString FeedbackCore::produce_auth(const QString& requestJson)
+{
+    return toJson(feedbackpow::produce(requestJson));
+}
+
+QString FeedbackCore::verify_auth(const QString& requestJson)
+{
+    const QJsonObject v = feedbackpow::verify(requestJson, m_caps);
+    qInfo().noquote() << "feedback_core verify_auth:"
+                      << (v.contains("error") ? QStringLiteral("error ") + v.value("error").toString()
+                          : v.value("ok").toBool() ? QStringLiteral("accept peer=") + v.value("identity").toString()
+                                                   : QStringLiteral("refuse ") + v.value("reason").toString());
+    return toJson(v);
+}

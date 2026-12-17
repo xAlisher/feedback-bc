@@ -15,6 +15,8 @@ endif()
 set(PLUGIN_SOURCES
     FeedbackCore.h
     FeedbackCore.cpp
+    FeedbackPow.h
+    FeedbackPow.cpp
 )
 
 configure_file(

@@ -30,7 +30,7 @@
           # feedback_core: the native crypto plugin (lib/feedback_core_plugin.so + manifest)
           lib = pkgs.stdenv.mkDerivation {
             pname = "feedback-core";
-            version = "0.1.0";
+            version = "0.2.0";
             src = ./.;
             nativeBuildInputs = [ pkgs.cmake pkgs.ninja pkgs.pkg-config ];
             buildInputs = [ pkgs.qt6.qtbase pkgs.qt6.qtremoteobjects pkgs.libsodium ];
