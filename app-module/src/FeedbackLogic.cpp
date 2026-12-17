@@ -378,4 +378,20 @@ QString referenceCode(quint32 r0, quint32 r1, quint32 r2, quint32 r3)
     return s;
 }
 
+QString deskAskRefusal(const Caller& c)
+{
+    const bool named = c.kind == QLatin1String("module") || c.kind == QLatin1String("operator");
+    const bool known = c.kind == QLatin1String("host") || c.kind == QLatin1String("derived") || named;
+    // Unknown, empty, an arm this build doesn't know, or a named arm with no name: nobody to check.
+    if (!known || (named && c.name.isEmpty())) return QStringLiteral("caller_unknown");
+    if (c.kind == QLatin1String("module") && c.name == QLatin1String(kDeskAskCaller)) return {};
+    return QStringLiteral("caller_not_allowed");
+}
+
+QString describe(const Caller& c)
+{
+    if (c.kind.isEmpty()) return QStringLiteral("unknown");
+    return c.name.isEmpty() ? c.kind : c.kind + QLatin1Char(':') + c.name;
+}
+
 }  // namespace fblogic

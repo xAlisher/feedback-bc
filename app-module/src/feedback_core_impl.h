@@ -38,9 +38,11 @@ public:
     /// bad_type:<k>|too_long:<k>|unknown_topic|empty|bad_rating|too_many_answers|too_large|seal_failed}.
     std::string submit(const std::string& form_json);
 
-    /// Ask the Feedback Desk's allocator for this node's Messaging membership. Only when status()
-    /// says desk.offered. Answers {ok: true, state: asking} or {ok: false, error: not_offered|no_registry};
-    /// the outcome follows in status().desk.
+    /// Ask the Feedback Desk's allocator for this node's Messaging membership. Only feedback_ui's
+    /// backend (the module feedback_ui_backend) may ask: any other caller gets {ok: false, error:
+    /// caller_not_allowed, caller}, and a caller the host can't name gets caller_unknown. Then only
+    /// when status() says desk.offered. Answers {ok: true, state: asking} or {ok: false, error:
+    /// caller_not_allowed|caller_unknown|not_offered|no_registry}; the outcome follows in status().desk.
     std::string ask_desk_for_membership();
 
     /// auth_vector producer for "feedback-pow", called by membership_allocation_client_module

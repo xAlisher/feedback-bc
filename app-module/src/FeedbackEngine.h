@@ -79,7 +79,8 @@ public:
     // The API feedback_core offers (see feedback_core_impl.h for the shapes).
     QJsonObject status() const;
     QJsonObject submit(const QString& formJson);
-    QJsonObject askDesk();
+    // Refused unless `caller` is feedback_ui's backend (fblogic::deskAskRefusal), before anything else.
+    QJsonObject askDesk(const fblogic::Caller& caller);
 
     // delivery_module events (data[0] is the message hash in 0.4)
     void messageConfirmed(const QString& hash);

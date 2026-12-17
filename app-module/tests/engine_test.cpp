@@ -13,6 +13,10 @@
 
 using namespace fbengine;
 
+// The caller feedback_core sees when feedback_ui's backend calls it, and others.
+static fblogic::Caller app() { return {"module", "feedback_ui_backend"}; }
+static fblogic::Caller module(const char* name) { return {"module", name}; }
+
 static QString fixture(const char* name)
 {
     QFile f(QStringLiteral(FIXTURES "/") + QLatin1String(name));
@@ -489,7 +493,7 @@ TEST("refused: RLN missing, the Desk is offered; asking sends the pinned allocat
     rlnRead(h, fixture("sneg-alloc-refused-bad-pow.json"));
     CHECK_EQ(h.st().value("rln").toString(), "notActive");
     CHECK(h.st().value("desk").toObject().value("offered").toBool());
-    const QJsonObject r = h.engine.askDesk();
+    const QJsonObject r = h.engine.askDesk(app());
     CHECK(r.value("ok").toBool());
     CHECK_EQ(h.st().value("desk").toObject().value("state").toString(), "asking");
     CHECK(!h.st().value("desk").toObject().value("offered").toBool());  // not twice
@@ -500,7 +504,7 @@ TEST("refused: RLN missing, the Desk is offered; asking sends the pinned allocat
     CHECK(c->args.value(2).contains("16Uiu2HAm8joneAQcg39oXopPvNpNPDdYdcWTu3YUdmqHKWBMa8xi"));
     CHECK(c->args.value(2).contains("feedback-pow"));
     // a second ask while one is in flight is refused
-    CHECK(!h.engine.askDesk().value("ok").toBool());
+    CHECK(!h.engine.askDesk(app()).value("ok").toBool());
     CHECK_EQ(h.ports.count("register_membership"), 1);
 }
 
@@ -509,7 +513,7 @@ TEST("refused: the allocator refuses; its own words are shown, and the Desk can 
     Harness h;
     h.connected();
     rlnRead(h, R"({"registry_id":"r","state":"unknown"})");
-    h.engine.askDesk();
+    h.engine.askDesk(app());
     h.ports.answer("register_membership", ok(R"({"state":"pending"})"));
     CHECK_EQ(h.st().value("desk").toObject().value("state").toString(), "pending");
     // the next read reports the allocator's refusal
@@ -525,7 +529,7 @@ TEST("refused: register_membership itself fails; the call's error is the reason"
     Harness h;
     h.connected();
     rlnRead(h, R"({"registry_id":"r","state":"failed"})");
-    h.engine.askDesk();
+    h.engine.askDesk(app());
     h.ports.answer("register_membership", err("timeout"));
     CHECK_EQ(h.st().value("desk").toObject().value("state").toString(), "failed");
     CHECK_EQ(h.st().value("desk").toObject().value("reason").toString(), "timeout");
@@ -536,7 +540,7 @@ TEST("the Desk's grant: active once the membership reads active")
     Harness h;
     h.connected();
     rlnRead(h, R"({"registry_id":"r","state":"failed"})");
-    h.engine.askDesk();
+    h.engine.askDesk(app());
     h.ports.answer("register_membership", ok(R"({"state":"pending"})"));
     rlnRead(h, fixture("miner-messaging-active.json"));
     CHECK_EQ(h.st().value("desk").toObject().value("state").toString(), "active");
@@ -547,10 +551,73 @@ TEST("refused: asking the Desk with a live or unknown membership is not offered"
 {
     Harness h;
     h.connected();
-    CHECK_EQ(h.engine.askDesk().value("error").toString(), "not_offered");  // never read
+    CHECK_EQ(h.engine.askDesk(app()).value("error").toString(), "not_offered");  // never read
     rlnRead(h, fixture("miner-messaging-active.json"));
-    CHECK_EQ(h.engine.askDesk().value("error").toString(), "not_offered");
+    CHECK_EQ(h.engine.askDesk(app()).value("error").toString(), "not_offered");
     CHECK_EQ(h.ports.count("register_membership"), 0);
+}
+
+// ---- who may ask the Desk (G1, G2) ----
+
+// An offered Desk, so any refusal below is the caller check and nothing else.
+static void offered(Harness& h)
+{
+    h.connected();
+    rlnRead(h, fixture("sneg-alloc-refused-bad-pow.json"));
+}
+
+TEST("refused: another module asks the Desk; nothing is requested, the offer stays")
+{
+    Harness h;
+    offered(h);
+    CHECK(h.st().value("desk").toObject().value("offered").toBool());
+    for (const char* other : {"rln_ui_backend", "chat_module", "feedback_ui", "feedback_core", "feedback_ui_backend2"}) {
+        const QJsonObject r = h.engine.askDesk(module(other));
+        CHECK(!r.value("ok").toBool());
+        CHECK_EQ(r.value("error").toString(), "caller_not_allowed");
+        CHECK_EQ(r.value("caller").toString(), QStringLiteral("module:") + other);
+    }
+    CHECK_EQ(h.ports.count("register_membership"), 0);
+    CHECK_EQ(h.st().value("desk").toObject().value("state").toString(), "");
+    CHECK(h.st().value("desk").toObject().value("offered").toBool());
+    // feedback_ui's backend still can
+    CHECK(h.engine.askDesk(app()).value("ok").toBool());
+    CHECK_EQ(h.ports.count("register_membership"), 1);
+}
+
+TEST("refused: a caller the host could not name fails closed (G2)")
+{
+    Harness h;
+    offered(h);
+    for (const fblogic::Caller& c : {fblogic::Caller{"unknown", ""}, fblogic::Caller{"", ""},
+                                     fblogic::Caller{"module", ""}, fblogic::Caller{"sideways", "feedback_ui_backend"}}) {
+        const QJsonObject r = h.engine.askDesk(c);
+        CHECK(!r.value("ok").toBool());
+        CHECK_EQ(r.value("error").toString(), "caller_unknown");
+    }
+    CHECK_EQ(h.ports.count("register_membership"), 0);
+}
+
+TEST("refused: the host, an operator or a derived identity is not feedback_ui")
+{
+    Harness h;
+    offered(h);
+    CHECK_EQ(h.engine.askDesk({"host", ""}).value("error").toString(), "caller_not_allowed");
+    CHECK_EQ(h.engine.askDesk({"host", ""}).value("caller").toString(), "host");
+    // the right name under another arm is still not the module
+    CHECK_EQ(h.engine.askDesk({"operator", "feedback_ui_backend"}).value("error").toString(), "caller_not_allowed");
+    CHECK_EQ(h.engine.askDesk({"derived", ""}).value("error").toString(), "caller_not_allowed");
+    CHECK_EQ(h.ports.count("register_membership"), 0);
+}
+
+TEST("refused: the caller is checked before anything else, even when nothing is offered")
+{
+    Harness h;
+    h.connected();
+    rlnRead(h, fixture("miner-messaging-active.json"));  // nothing to offer
+    CHECK_EQ(h.engine.askDesk(module("chat_module")).value("error").toString(), "caller_not_allowed");
+    CHECK_EQ(h.engine.askDesk({"unknown", ""}).value("error").toString(), "caller_unknown");
+    CHECK_EQ(h.engine.askDesk(app()).value("error").toString(), "not_offered");
 }
 
 // ---- events ----

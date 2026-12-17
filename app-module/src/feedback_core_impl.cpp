@@ -2,6 +2,7 @@
 
 #include "FeedbackEngine.h"
 #include "FeedbackPow.h"
+#include "logos_caller.h"  // logos::currentCaller()
 #include "logos_sdk.h"  // generated: modules().delivery_module / rln_module (Qt-typed)
 
 #include <QByteArray>
@@ -54,6 +55,21 @@ Answer fromText(const logos::AsyncResult<QString>& r)
 {
     if (!r.ok()) return {false, {}, callError(r.error)};
     return {true, r.value, {}};
+}
+
+// The caller of the API call running on this thread, as the host resolved it from the token the
+// caller presented (logos::currentCaller(), logos-cpp-sdk logos_caller.h). Unknown outside a dispatch.
+fblogic::Caller callerOfThisDispatch()
+{
+    const logos::LogosCaller& c = logos::currentCaller();
+    switch (c.kind) {
+    case logos::CallerKind::Host: return {QStringLiteral("host"), {}};
+    case logos::CallerKind::Module: return {QStringLiteral("module"), QString::fromStdString(c.name)};
+    case logos::CallerKind::Derived: return {QStringLiteral("derived"), {}};
+    case logos::CallerKind::Operator: return {QStringLiteral("operator"), QString::fromStdString(c.name)};
+    case logos::CallerKind::Unknown: break;
+    }
+    return {QStringLiteral("unknown"), {}};
 }
 
 std::string toStd(const QJsonObject& o)
@@ -280,10 +296,16 @@ std::string FeedbackCoreImpl::submit(const std::string& form_json)
 
 std::string FeedbackCoreImpl::ask_desk_for_membership()
 {
+    // Who is calling, read here: it is only valid on the dispatching thread, during the dispatch.
+    const fblogic::Caller caller = callerOfThisDispatch();
     std::string out;
     m_rt->onThread([&] {
-        const QJsonObject r = m_rt->engine.askDesk();
-        if (r.value("ok").toBool()) qInfo().noquote() << "[feedback_core] asking the Feedback Desk allocator for a messaging membership";
+        const QJsonObject r = m_rt->engine.askDesk(caller);
+        if (r.value("ok").toBool())
+            qInfo().noquote() << "[feedback_core] asking the Feedback Desk allocator for a messaging membership";
+        else
+            qInfo().noquote() << "[feedback_core] ask_desk_for_membership refused:" << r.value("error").toString()
+                              << "caller=" + fblogic::describe(caller);
         out = toStd(r);
     });
     return out;

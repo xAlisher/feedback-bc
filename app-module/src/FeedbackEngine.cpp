@@ -169,8 +169,14 @@ bool Engine::deskOffered() const
         && m_giftState != QLatin1String("pending");
 }
 
-QJsonObject Engine::askDesk()
+QJsonObject Engine::askDesk(const Caller& caller)
 {
+    // Only feedback_ui may spend the Desk's allocator (G1), and a caller the host can't name is
+    // refused (G2). First, so a refusal says nothing about the membership.
+    const QString refusal = deskAskRefusal(caller);
+    if (!refusal.isEmpty())
+        return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), refusal},
+                {QStringLiteral("caller"), describe(caller)}};
     if (!deskOffered()) return {{QStringLiteral("ok"), false}, {QStringLiteral("error"), QStringLiteral("not_offered")}};
     const Scope sc = scope(m_rlnInfo);
     if (sc.registryId.isEmpty() || sc.rlnIdentifier.isEmpty())
