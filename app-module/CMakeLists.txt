@@ -1,20 +1,30 @@
-cmake_minimum_required(VERSION 3.28)
-project(mymodule-basecamp VERSION 1.0.0 LANGUAGES CXX)
+cmake_minimum_required(VERSION 3.14)
+project(FeedbackCorePlugin LANGUAGES CXX)
 
-set(CMAKE_CXX_STANDARD 17)
-set(CMAKE_CXX_STANDARD_REQUIRED ON)
-set(CMAKE_AUTOMOC ON)
+if(DEFINED ENV{LOGOS_MODULE_BUILDER_ROOT})
+    include($ENV{LOGOS_MODULE_BUILDER_ROOT}/cmake/LogosModule.cmake)
+else()
+    message(FATAL_ERROR "LogosModule.cmake not found. Set LOGOS_MODULE_BUILDER_ROOT (nix provides it).")
+endif()
 
-# --- Dependencies ---
-
-# Qt6 Core (required for all Basecamp modules)
-find_package(Qt6 REQUIRED COMPONENTS Core RemoteObjects)
-
-# libsodium (optional — remove if you don't need crypto)
 find_package(PkgConfig REQUIRED)
-pkg_check_modules(sodium IMPORTED_TARGET libsodium)
+pkg_check_modules(sodium REQUIRED IMPORTED_TARGET libsodium)  # crypto_box_seal to the Desk key
 
-# --- Subdirectories ---
-
-add_subdirectory(core)
-add_subdirectory(ui)
+# Universal module: src/feedback_core_impl.h is the API; the builder derives the LIDL contract and
+# the plugin glue from it. Unit tests (tests/run.sh) build the logic alone against Qt Core.
+logos_module(
+    NAME feedback_core
+    SOURCES
+        src/feedback_core_impl.h
+        src/feedback_core_impl.cpp
+        src/FeedbackEngine.h
+        src/FeedbackEngine.cpp
+        src/FeedbackLogic.h
+        src/FeedbackLogic.cpp
+        src/FeedbackPow.h
+        src/FeedbackPow.cpp
+    INCLUDE_DIRS
+        src
+    LINK_LIBRARIES
+        PkgConfig::sodium
+)

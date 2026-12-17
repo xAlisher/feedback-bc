@@ -1,10 +1,24 @@
 {
   "name": "feedback_core",
-  "version": "0.2.0",
-  "description": "Feedback app crypto core — seals feedback to the Feedback Desk (libsodium crypto_box_seal)",
-  "author": "xAlisher",
+  "version": "0.3.0",
   "type": "core",
+  "interface": "universal",
+  "author": "xAlisher",
   "category": "messaging",
+  "description": "The Feedback app's core: brings up or adopts the Logos Messaging node, seals each response to the Feedback Desk, sends it and confirms it, reads the RLN membership and asks the Desk's allocator for one; the feedback-pow auth vector of that allocator",
   "main": "feedback_core_plugin",
-  "dependencies": []
+  "codegen": { "consumer_api_style": "qt" },
+  "dependencies": [
+    { "name": "delivery_module", "version": ">=0.4.0" },
+    { "name": "rln_module", "version": ">=0.20.0" }
+  ],
+  "dependency_overrides": {
+    "delivery_module": { "file": "contracts/delivery_module.lidl" },
+    "rln_module": { "file": "contracts/rln_module.lidl" }
+  },
+  "nix": {
+    "packages": { "build": ["pkg-config"], "runtime": ["libsodium"] },
+    "external_libraries": [],
+    "cmake": { "find_packages": [], "extra_sources": [], "extra_include_dirs": [], "extra_link_libraries": [] }
+  }
 }

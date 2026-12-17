@@ -1,0 +1,17 @@
+module delivery_module {
+  version "0.4.2"
+  description "Logos Delivery Module, the part feedback_core calls: bring up or adopt the shared node, read its state, send, and the three send outcome events. Copied from the delivery_module 0.4.2 contract (logos-co/logos-delivery-module@c35b100, src/delivery_module_plugin.h); keep in step with it."
+  category "protocol"
+  depends []
+
+  method createNode(cfg: tstr) -> result description "Creates the node from a JSON config. Refused with 'already initialized' when another module created it first."
+  method start() -> result description "Starts the node."
+  method send(contentTopic: tstr, payload: bstr) -> result description "Returns the 0x hex message hash that keys the events below. A refused send returns an error, gets no event and is not retried."
+  method getNodeInfo(nodeInfoId: tstr) -> result description "ENR, PeerId, ... (0.4 ids)."
+  method getConnectionStatus() -> result description "Connected | PartiallyConnected | Disconnected | ..."
+  method rlnState() -> result description "{state: Disabled|Initializing|Ready|Failed, message, registryId, rlnIdentifier, epochSizeSec, ...}"
+
+  event messageSent(messageHash: tstr, timestamp: int)
+  event messageError(messageHash: tstr, kind: tstr, error: tstr, timestamp: int)
+  event messagePropagated(messageHash: tstr, timestamp: int)
+}

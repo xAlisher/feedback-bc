@@ -36,11 +36,13 @@ that opens Settings.)
 **Verified end-to-end (2026-11-04):** install from the catalog, send a quick report, the Desk receives
 it live over devnet, decrypts it, and posts it to the private Discord channel.
 
-**Current send behavior.** `trySend` gates on connection readiness and treats a successful
-`delivery_module.send` call as sent; drafts are queued locally (persisted) and auto-retried when the node
-is not ready. Confirming on the `messagePropagated`/`messageSent` events (per *Transport mechanics*
-below) is a planned hardening, not yet wired. The `home` topic is in both the app and the Desk allowlist
-(`feedback_common.py TOPICS`); adding a Quick-report topic requires both sides or the Desk drops it.
+**Current send behavior (feedback_core 0.3.0).** feedback_core owns the send: it brings up or adopts
+the delivery node, seals each response, sends it, and counts it sent only on delivery's
+`messagePropagated` / `messageSent` event for that message hash (`NotStored` counts as reached: the Desk
+gets it live). A refused or failed send waits in a queue in feedback_core's data folder and is retried;
+one with no confirmation within 60 s is shown as unconfirmed and never resent, so the Desk never gets it
+twice. The `home` topic is in both the app and the Desk allowlist (`feedback_common.py TOPICS`); adding a
+Quick-report topic requires both sides or the Desk drops it.
 
 ---
 
@@ -261,9 +263,16 @@ Run against a live Logos devnet node (delivery_module 0.3.0), 2026-11-04:
 
 ## Implementation
 
-- `feedback_desk/feedback_common.py` — shared contract: payload schema, size limits, and the
-  seal/open crypto (libsodium sealed box). The Feedback app reimplements `seal` in C with the same
+- `feedback_desk/feedback_common.py`: shared contract: payload schema, size limits, and the
+  seal/open crypto (libsodium sealed box). feedback_core reimplements `seal` in C++ with the same
   primitive.
+- `app-module/`: **feedback_core**, the core module behind the Feedback app (`xAlisher/feedback-app`
+  is its view). A universal module (logos-module-builder): `src/feedback_core_impl.h` is the API
+  (`status()`, `submit(form_json)`, `ask_desk_for_membership()`, events `status_changed`, `sent`,
+  `failed`; plus `produce_auth` / `verify_auth`, the Desk allocator's `feedback-pow` auth vector).
+  `src/FeedbackLogic.*` holds the pure rules (node config, ENR cluster, RLN reads, form checks),
+  `src/FeedbackEngine.*` the state machine (node, queue, confirmation, the ask to the Desk) behind
+  a ports interface, so `tests/run.sh` tests both without a Basecamp. Build: `nix build .#lgx-portable`.
 - `feedback_desk/desk.py` — the Desk service: drives delivery via logosctl, receives on the topics,
   decrypts, enforces limits, stores with dedup, backfills via `storeQuery`, bridges to a Discord
   webhook.

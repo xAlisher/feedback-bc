@@ -1,6 +1,6 @@
 // Unit test for the feedback-pow auth vector: produce -> verify round trip, and every refusal.
-// Build: see core/test/run.sh (Qt Core only).
-#include "../FeedbackPow.h"
+// Build: see tests/run.sh (Qt Core only).
+#include "FeedbackPow.h"
 
 #include <QCoreApplication>
 #include <QJsonDocument>
