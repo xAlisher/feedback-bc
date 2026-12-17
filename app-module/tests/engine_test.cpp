@@ -177,6 +177,100 @@ TEST("start-up: a node another app created is adopted and never started again")
     CHECK_EQ(h.st().value("network").toString(), "ok");
 }
 
+// The stand-in node factory: delivery refuses createNode the way it did in Basecamp 0.4.2 when a
+// module's auth token wasn't registered yet (seen on 2 of 8 real starts, 2026-12-17).
+static const QString kTokenRefused =
+    QStringLiteral("call to 'delivery_module' rejected: token not recognized (re-exchange failed)");
+
+// Lets `ms` pass and runs the delivery poll the impl's timer would run (its own reads stay open).
+static void after(Harness& h, qint64 ms)
+{
+    h.ports.now += ms;
+    h.engine.pollDelivery();
+}
+
+TEST("createNode refused (auth token): retried after 1, 2, 4 s, each try in the status, then created")
+{
+    Harness h;
+    h.engine.startUp();
+    CHECK_EQ(h.ports.count("createNode"), 1);
+    CHECK_EQ(h.st().value("node").toObject().value("state").toString(), "starting");
+    CHECK_EQ(h.st().value("node").toObject().value("try").toInt(), 1);
+    CHECK_EQ(h.st().value("node").toObject().value("tries").toInt(), 5);
+    h.ports.answer("createNode", err(kTokenRefused));
+    CHECK_EQ(h.ports.count("start"), 0);  // nothing to start: the node wasn't created
+    QJsonObject n = h.st().value("node").toObject();
+    CHECK_EQ(n.value("state").toString(), "retrying");
+    CHECK_EQ(n.value("try").toInt(), 2);  // the next try
+    CHECK(n.value("error").toString().contains("token not recognized"));
+    CHECK(!h.st().value("can_send").toBool());
+
+    after(h, 999);
+    CHECK_EQ(h.ports.count("createNode"), 1);  // not before its backoff
+    after(h, 1);
+    CHECK_EQ(h.ports.count("createNode"), 2);
+    CHECK_EQ(h.st().value("node").toObject().value("state").toString(), "starting");
+    h.ports.answer("createNode", err(kTokenRefused));
+    after(h, 1999);
+    CHECK_EQ(h.ports.count("createNode"), 2);
+    after(h, 1);
+    CHECK_EQ(h.ports.count("createNode"), 3);
+    CHECK_EQ(h.st().value("node").toObject().value("try").toInt(), 3);
+    h.ports.answer("createNode", ok());
+    CHECK_EQ(h.ports.count("start"), 1);
+    h.ports.answer("start", ok());
+    CHECK_EQ(h.st().value("node").toObject().value("state").toString(), "up");
+    after(h, 60000);
+    CHECK_EQ(h.ports.count("createNode"), 3);  // never again once it is up
+}
+
+TEST("createNode refused 5 times: failed with the reason, nothing is sent, no sixth try (G2)")
+{
+    Harness h;
+    h.engine.startUp();
+    for (int i = 0; i < 5; ++i) {
+        CHECK_EQ(h.ports.count("createNode"), i + 1);
+        h.ports.answer("createNode", err(kTokenRefused));
+        after(h, 8000);
+    }
+    CHECK_EQ(h.ports.count("createNode"), 5);
+    const QJsonObject n = h.st().value("node").toObject();
+    CHECK_EQ(n.value("state").toString(), "failed");
+    CHECK_EQ(n.value("try").toInt(), 5);
+    CHECK(n.value("error").toString().contains("token not recognized"));
+    CHECK(!h.st().value("can_send").toBool());
+    h.submitQuick();
+    after(h, 60000);
+    CHECK_EQ(h.ports.count("send"), 0);
+    CHECK_EQ(h.st().value("queued").toInt(), 1);  // kept, never sent on a node that isn't there
+    CHECK_EQ(h.ports.count("createNode"), 5);
+}
+
+TEST("start refused once: only start is tried again, the node is not created twice")
+{
+    Harness h;
+    h.engine.startUp();
+    h.ports.answer("createNode", ok());
+    h.ports.answer("start", err(kTokenRefused));
+    CHECK_EQ(h.st().value("node").toObject().value("state").toString(), "retrying");
+    after(h, 1000);
+    CHECK_EQ(h.ports.count("createNode"), 1);
+    CHECK_EQ(h.ports.count("start"), 2);
+    h.ports.answer("start", ok());
+    CHECK_EQ(h.st().value("node").toObject().value("state").toString(), "up");
+}
+
+TEST("an adopted node is reported as adopted, never retried or started")
+{
+    Harness h;
+    h.engine.startUp();
+    h.ports.answer("createNode", err("Context already initialized"));
+    CHECK_EQ(h.st().value("node").toObject().value("state").toString(), "adopted");
+    after(h, 60000);
+    CHECK_EQ(h.ports.count("createNode"), 1);
+    CHECK_EQ(h.ports.count("start"), 0);
+}
+
 TEST("status before anything is known: checking, nothing can be sent, RLN unknown")
 {
     Harness h;

@@ -93,7 +93,10 @@ struct FeedbackCoreImpl::Runtime : public fbengine::Ports {
     // delivery_module
     void createNode(const QString& config, Reply reply) override
     {
-        auto r = onAnchor(reply);
+        auto r = onAnchor([reply](const Answer& a) {
+            if (!a.ok) qWarning().noquote() << "[feedback_core] delivery_module.createNode:" << a.error;
+            reply(a);
+        });
         m().delivery_module.createNodeAsyncResult(config, [r](logos::AsyncResult<LogosResult> x) { r(fromResult(x)); },
                                                   kDeliveryTimeout);
     }
@@ -205,7 +208,11 @@ void FeedbackCoreImpl::onContextReady()
 
     rt->engine.onStatusChanged = [this](const QJsonObject& s) {
         static QString lastLine;
-        const QString line = QStringLiteral("network=%1 connection=%2 rln=%3 queued=%4 sending=%5 unconfirmed=%6")
+        const QJsonObject node = s.value("node").toObject();
+        const QString line = QStringLiteral("node=%1 (try %2 of %3) network=%4 connection=%5 rln=%6 queued=%7 sending=%8 unconfirmed=%9")
+                                 .arg(node.value("state").toString())
+                                 .arg(node.value("try").toInt())
+                                 .arg(node.value("tries").toInt())
                                  .arg(s.value("network").toString(), s.value("connection").toString(),
                                       s.value("rln").toString())
                                  .arg(s.value("queued").toInt())

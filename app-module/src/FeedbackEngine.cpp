@@ -51,20 +51,63 @@ void Engine::startUp()
 
 void Engine::bringUp()
 {
-    m_ports.createNode(nodeConfig(), [this](const Answer& a) {
-        if (!a.ok && isAlreadyInitialized(a.error)) m_adopted = true;  // another app's config, not ours
-        // Start only a node we created. Its owner starts an adopted one: a second start() while the
-        // owner's is running crashed delivery for every app (Basecamp 0.3.2 + delivery 0.3.3).
-        if (!m_adopted) m_ports.start([](const Answer&) {});
-        changed();
+    ++m_nodeTry;
+    m_node = NodeState::Starting;
+    changed();
+    auto startIt = [this]() {
+        m_ports.start([this](const Answer& s) {
+            if (!s.ok) {
+                nodeTryFailed(s.error);
+                return;
+            }
+            m_node = NodeState::Up;
+            m_nodeError.clear();
+            changed();
+        });
+    };
+    if (m_created) {  // created on an earlier try: only start is left
+        startIt();
+        return;
+    }
+    m_ports.createNode(nodeConfig(), [this, startIt](const Answer& a) {
+        if (!a.ok && isAlreadyInitialized(a.error)) {
+            // Another app's node and config, not ours. Its owner starts it: a second start() while the
+            // owner's is running crashed delivery for every app (Basecamp 0.3.2 + delivery 0.3.3).
+            m_adopted = true;
+            m_node = NodeState::Adopted;
+            m_nodeError.clear();
+            changed();
+            return;
+        }
+        if (!a.ok) {
+            // e.g. "token not recognized" while Basecamp is still registering us: try again (F-146)
+            nodeTryFailed(a.error);
+            return;
+        }
+        m_created = true;
+        startIt();
     });
+}
+
+void Engine::nodeTryFailed(const QString& error)
+{
+    m_nodeError = error.isEmpty() ? QStringLiteral("no answer from messaging") : error;
+    if (m_nodeTry >= kNodeTries) {
+        m_node = NodeState::Failed;  // G2: nothing is sent; the reason is in the status
+    } else {
+        m_node = NodeState::Retrying;
+        m_nodeRetryAt = m_ports.nowMs() + kNodeBackoffMs[m_nodeTry - 1];
+    }
+    changed();
 }
 
 // ---- the node, polled ----
 
 void Engine::pollDelivery()
 {
-    if (!m_started || m_statusPolling) return;
+    if (!m_started) return;
+    if (m_node == NodeState::Retrying && m_ports.nowMs() >= m_nodeRetryAt) bringUp();
+    if (m_statusPolling) return;
     m_statusPolling = true;
     m_ports.connectionStatus([this](const Answer& a) {
         if (a.ok && a.value.isValid() && !a.value.toString().isEmpty()) {
@@ -190,7 +233,7 @@ QJsonObject Engine::submit(const QString& formJson)
 
 void Engine::trySend(const QString& id)
 {
-    if (!canSend(m_network)) return;  // G2: only a verified node takes a send
+    if (!sendable()) return;  // G2: only a node that is up and verified takes a send
     for (Item& it : m_items) {
         if (it.id != id || it.state != State::Queued) continue;
         it.state = State::Submitting;
@@ -280,7 +323,7 @@ void Engine::checkInflight()
 
 void Engine::flushQueue()
 {
-    if (!canSend(m_network)) return;
+    if (!sendable()) return;
     QStringList queued;
     for (const Item& it : m_items)
         if (it.state == State::Queued) queued << it.id;
@@ -338,13 +381,24 @@ QJsonObject Engine::status() const
         {QStringLiteral("node_ready"), m_nodeReady},
         {QStringLiteral("network"), m_network},
         {QStringLiteral("after_restart"), m_afterRestart},
-        {QStringLiteral("can_send"), canSend(m_network)},
+        {QStringLiteral("can_send"), sendable()},
         {QStringLiteral("rln"), m_rln},
         {QStringLiteral("queued"), countIn(State::Queued)},
         {QStringLiteral("sending"), countIn(State::Submitting) + countIn(State::InFlight)},
         {QStringLiteral("unconfirmed"), countIn(State::Unconfirmed)},
         {QStringLiteral("outbox"), outbox},
     };
+    const char* node = m_node == NodeState::Starting   ? "starting"
+                       : m_node == NodeState::Retrying ? "retrying"
+                       : m_node == NodeState::Up       ? "up"
+                       : m_node == NodeState::Adopted  ? "adopted"
+                                                       : "failed";
+    // try: the one out now, or the next one while retrying; error: the last refusal, while not up
+    QJsonObject n{{QStringLiteral("state"), QString::fromLatin1(node)},
+                  {QStringLiteral("try"), m_node == NodeState::Retrying ? m_nodeTry + 1 : qMax(m_nodeTry, 1)},
+                  {QStringLiteral("tries"), kNodeTries}};
+    if (!nodeUsable() && !m_nodeError.isEmpty()) n.insert(QStringLiteral("error"), m_nodeError.left(160));
+    s.insert(QStringLiteral("node"), n);
     if (!m_lastRefusal.isEmpty())
         s.insert(QStringLiteral("refusal"), QJsonObject{{QStringLiteral("kind"), refusalKind(m_lastRefusal)},
                                                         {QStringLiteral("detail"), m_lastRefusal.left(160)}});

@@ -23,7 +23,9 @@ public:
 
     /// The app's state as JSON: {connection: connected|disconnected|unknown, node_ready: bool
     /// (connected at least once), network: ok|checking|wrongNetwork|unreachable, after_restart:
-    /// bool (blocked again after the advised restart), can_send: bool (network is ok),
+    /// bool (blocked again after the advised restart), can_send: bool (node up and network ok),
+    /// node: {state: starting|retrying|up|adopted|failed, try, tries, error?} (bringing the node up:
+    /// a refused createNode/start is tried again up to `tries` times; failed means no send),
     /// rln: active|notActive|unknown|off, queued, sending, unconfirmed: counts, refusal?: {kind:
     /// rln|rate|notConnected|other, detail}, outbox: {<id>: queued|sending|sent|unconfirmed} for this session's responses}.
     /// Only "sent" means delivery confirmed it.

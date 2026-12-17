@@ -59,6 +59,9 @@ class Engine {
 public:
     static constexpr qint64 kNoAnswerMs = 30000;
     static constexpr qint64 kConfirmTimeoutMs = 60000;
+    // Bringing the node up: tries in all, and the wait before try 2, 3, 4, 5 (F-146).
+    static constexpr int kNodeTries = 5;
+    static constexpr qint64 kNodeBackoffMs[kNodeTries - 1] = {1000, 2000, 4000, 8000};
 
     explicit Engine(Ports& ports);
 
@@ -92,7 +95,13 @@ private:
         State state = State::Queued;
     };
 
+    // The node: starting (a try is out), retrying (waiting for the next), up (ours, started),
+    // adopted (another app's), failed (out of tries: no send, the reason is in the status).
+    enum class NodeState { Starting, Retrying, Up, Adopted, Failed };
     void bringUp();
+    void nodeTryFailed(const QString& error);
+    bool nodeUsable() const { return m_node == NodeState::Up || m_node == NodeState::Adopted; }
+    bool sendable() const { return nodeUsable() && fblogic::canSend(m_network); }
     void trySend(const QString& id);
     void flushQueue();
     void checkInflight();
@@ -108,6 +117,11 @@ private:
     bool m_started = false;
     // the node
     bool m_adopted = false;
+    NodeState m_node = NodeState::Starting;
+    bool m_created = false;   // createNode answered ok: a retry only starts it
+    int m_nodeTry = 0;        // tries made so far
+    qint64 m_nodeRetryAt = 0;
+    QString m_nodeError;
     bool m_nodeReady = false;  // connected at least once: Send opens
     bool m_connected = false;
     bool m_statusPolling = false;
