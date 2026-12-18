@@ -288,6 +288,28 @@ def connection_status(cfg: dict) -> str:
         return ""
 
 
+def peer_count(cfg: dict) -> int:
+    """Connected libp2p peers from the node's metrics, or -1 when unknown.
+
+    delivery 0.4 can report "Disconnected" while relaying with peers (seen 2026-12-18 after a
+    reboot), so the watchdog asks the peer gauge before calling the node down.
+    """
+    try:
+        out = lc(cfg, "call", "delivery_module", "collectOpenMetricsText", timeout=20)
+        res = json.loads(out).get("result")
+    except Exception:
+        return -1
+    text = res if isinstance(res, str) else (res or {}).get("value") or ""
+    for line in str(text).splitlines():
+        parts = line.split()
+        if len(parts) == 2 and parts[0] == "libp2p_peers":
+            try:
+                return int(float(parts[1]))
+            except ValueError:
+                return -1
+    return -1
+
+
 def watchdog(cfg: dict, proc: subprocess.Popen, state: dict) -> None:
     """Kill the watch stream when the node is gone, so watch_live returns and the Desk exits (#20).
 
@@ -296,7 +318,7 @@ def watchdog(cfg: dict, proc: subprocess.Popen, state: dict) -> None:
     """
     every = int(cfg.get("watchdog_interval_s", 60))
     max_fail = int(cfg.get("watchdog_max_failures", 3))            # no answer: ~3 min
-    max_disc = int(cfg.get("watchdog_max_disconnected", 15))       # answering but peerless: ~15 min
+    max_disc = int(cfg.get("watchdog_max_disconnected", 15))       # "Disconnected" with no peers: ~15 min
     beat_every = int(cfg.get("heartbeat_interval_s", 600))
     fails = disc = 0
     last_beat = time.time()
@@ -304,7 +326,8 @@ def watchdog(cfg: dict, proc: subprocess.Popen, state: dict) -> None:
         time.sleep(every)
         status = connection_status(cfg)
         fails = 0 if status else fails + 1
-        disc = disc + 1 if status == "Disconnected" else 0
+        peers = peer_count(cfg) if status == "Disconnected" else None
+        disc = disc + 1 if status == "Disconnected" and (peers is None or peers <= 0) else 0
         reason = ""
         if fails >= max_fail:
             reason = f"delivery not answering for {fails} checks"
@@ -318,7 +341,8 @@ def watchdog(cfg: dict, proc: subprocess.Popen, state: dict) -> None:
         if time.time() - last_beat >= beat_every:
             last = state.get("last_msg")
             age = f"{int((time.time() - last) / 60)} min ago" if last else "none since start"
-            print(f"[desk] heartbeat: delivery {status or 'no answer'}, last message {age}", flush=True)
+            peer_note = f" ({peers} peers)" if status == "Disconnected" and peers is not None else ""
+            print(f"[desk] heartbeat: delivery {status or 'no answer'}{peer_note}, last message {age}", flush=True)
             last_beat = time.time()
 
 
